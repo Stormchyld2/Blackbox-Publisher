@@ -14,6 +14,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm install
       - run: npm run check
+      - name: Test dynamic rendering pipeline
+        shell: pwsh
+        run: |
+          $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'publisher-render-test')
+          node scripts/render-book.mjs prototype $work.FullName all
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $work.FullName 'publication.pdf'))) { throw 'Render failed' }
       - run: npm install --no-save @tauri-apps/cli@2
       - name: Generate application icon from approved emblem
         shell: pwsh

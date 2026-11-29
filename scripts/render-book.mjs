@@ -1,0 +1,35 @@
+import { defineConfig } from '@vivliostyle/cli';
+import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
+import { resolve, relative, isAbsolute, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const [rootArg, workArg, sectionArg] = process.argv.slice(2);
+const root = realpathSync(rootArg);
+const work = realpathSync(workArg);
+function source(path) {
+  if (typeof path !== 'string' || isAbsolute(path) || path.split(/[\\/]/).some(p=>!p || p==='..' || p==='.' || p.includes(':'))) throw Error('Invalid source path');
+  const full = realpathSync(resolve(root,path));
+  const rel = relative(root,full);
+  if (rel.startsWith('..') || isAbsolute(rel)) throw Error('Source outside book');
+  return full;
+}
+const book = JSON.parse(readFileSync(source('book.json'),'utf8'));
+if (book.schemaVersion !== 1 || !Array.isArray(book.sections) || !book.sections.length) throw Error('Invalid book');
+const sections = sectionArg === 'all' ? book.sections : [book.sections[Number(sectionArg)]];
+if (sections.some(s=>!s)) throw Error('Invalid section');
+const config = defineConfig({
+  title:book.title, language:'en', size:book.pageSize==='a4'?'A4':'letter',
+  entry:sections.map(s=>source(s.path)), theme:source(book.css),
+  workspaceDir:join(work,'workspace'), output:join(work,'publication.pdf'),
+});
+const configPath=join(work,'vivliostyle.config.mjs');
+// JSON-only generated config; no book-provided executable configuration.
+writeFileSync(configPath,'export default '+JSON.stringify(config)+';\n',{flag:'wx'});
+const pkgPath=fileURLToPath(new URL('../node_modules/@vivliostyle/cli/package.json',import.meta.url));
+const pkg=JSON.parse(readFileSync(pkgPath,'utf8'));
+const bin=typeof pkg.bin==='string'?pkg.bin:pkg.bin.vivliostyle;
+const cli=resolve(pkgPath,'..',bin);
+const result=spawnSync(process.execPath,[cli,'build','--config',configPath],{cwd:root,stdio:'inherit',windowsHide:true});
+if(result.error) throw result.error;
+if(result.status!==0) process.exit(result.status||1);

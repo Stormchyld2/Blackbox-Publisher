@@ -26,3 +26,6 @@ All source paths must resolve inside an approved book root. Do not download remo
 
 ## Unverified dependencies
 Vivliostyle CLI integration, the print export profile, font licensing, artwork quality, PDF inspection and Windows packaging have not yet been executed or verified.
+
+## Desktop integration (initial)
+The desktop invokes Node directly, without a shell, using a user-selected trusted Publisher checkout with npm dependencies installed. scripts/render-book.mjs generates a JSON-only configuration from the manifest, uses the same CLI for preview and export, and writes derived files to a temporary workspace. Full-book and selected-section PDF supported. Existing export files are not overwritten. The engine is not bundled in the EXE; Node 22 and installed Vivliostyle/browser dependencies are required. Only trusted book packages should be rendered: network isolation, asset-reference confinement, cancellation and timeout are not implemented. No print compliance claim.

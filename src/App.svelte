@@ -26,6 +26,7 @@
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
   let sidebar = $state(true);
   let preview = $state(true);
+  let engineRoot = $state('');
   let pdfUrl = $state('');
   let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== originalCss);
 
@@ -127,6 +128,23 @@
     } catch (error) { message = String(error); } finally { busy = false; }
   }
 
+  async function chooseEngine() {
+    if (busy) return;
+    busy = true;
+    try { const result=await invoke<string|null>('select_engine'); if(result) {engineRoot=result;message='Rendering engine selected.';} }
+    catch(error) {message=String(error);} finally {busy=false;}
+  }
+  async function render(exportPdf:boolean, chapterOnly=false) {
+    if (!root || !engineRoot || busy || dirty) return;
+    busy=true;message='Rendering publication…';
+    try {
+      const result=await invoke<number[]|null>('render_book',{root,expected:manifest,engineRoot,section:chapterOnly?selected:null,export:exportPdf});
+      if (!result) {message='Export canceled.';return;}
+      if(pdfUrl) URL.revokeObjectURL(pdfUrl);
+      pdfUrl=URL.createObjectURL(new Blob([new Uint8Array(result)],{type:'application/pdf'}));
+      preview=true;message=exportPdf?'PDF saved.':'Preview rendered.';
+    } catch(error) {message=String(error);} finally {busy=false;}
+  }
   function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -156,7 +174,10 @@
     <button disabled={busy} onclick={openBook}>Open book</button>
     <button disabled={!root || busy} onclick={saveCurrent}>Save file</button>
     <button onclick={downloadDraft}>Download draft</button>
-    <button disabled title="Desktop publishing integration is not connected yet">Export PDF</button>
+    <button disabled={busy} onclick={chooseEngine}>Select engine</button>
+    <button disabled={busy || dirty || !root || !engineRoot} onclick={() => render(false)}>Render preview</button>
+    <button disabled={busy || dirty || !root || !engineRoot} onclick={() => render(true)}>Export PDF</button>
+    <button disabled={busy || dirty || !root || !engineRoot} onclick={() => render(true,true)}>Export section</button>
   </div>
 </header>
 {#if creating}
@@ -237,7 +258,7 @@
       {#if pdfUrl}
         <iframe title="Selected publication PDF" src={pdfUrl}></iframe>
       {:else}
-        <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>Live rendering is not connected in this UI block.</p></div>
+        <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>Select the installed engine and save all edits before rendering.</p></div>
       {/if}
     </aside>
   {/if}

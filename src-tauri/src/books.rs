@@ -223,6 +223,42 @@ pub async fn create_collection(author:String,page_size:String) -> Result<Option<
     }
     Ok(Some(CollectionResult {library:scan_library(&root)?,created,errors}))
 }
+
+#[tauri::command]
+pub async fn render_book(root:String, expected:String, engine_root:String, section:Option<usize>, export:bool) -> Result<Option<Vec<u8>>,String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root=Path::new(&root).canonicalize().map_err(|e|e.to_string())?;
+        let book=read_book(&root)?;
+        if fs::read_to_string(resolve(&root,"book.json")?).map_err(|e|e.to_string())? != expected {return Err("Manifest changed; reopen book.".into());}
+        if section.is_some_and(|i|i>=book.sections.len()) {return Err("Invalid section".into());}
+        let engine=Path::new(&engine_root).canonicalize().map_err(|e|e.to_string())?;
+        let runner=resolve(&engine,"scripts/render-book.mjs")?;
+        let work=tempfile::tempdir().map_err(|e|e.to_string())?;
+        let mut cmd=std::process::Command::new("node");
+        cmd.arg(runner).arg(&root).arg(work.path()).arg(section.map(|i|i.to_string()).unwrap_or_else(||"all".into())).current_dir(&engine);
+        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+        let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;
+        if !output.status.success() {return Err(format!("Vivliostyle failed ({}). Check engine installation and book assets.",output.status));}
+        let pdf=fs::read(work.path().join("publication.pdf")).map_err(|e|e.to_string())?;
+        if !pdf.starts_with(b"%PDF-") {return Err("Renderer did not produce a PDF".into());}
+        if export {
+            let Some(path)=rfd::FileDialog::new().set_title("Save rendered PDF").add_filter("PDF",&["pdf"]).set_file_name("publication.pdf").save_file() else {return Ok(None)};
+            let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|format!("Cannot save PDF (choose a new filename): {e}"))?;
+            file.write_all(&pdf).map_err(|e|e.to_string())?;
+        }
+        Ok(Some(pdf))
+    }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub async fn select_engine() -> Result<Option<String>,String> {
+    let selected=rfd::AsyncFileDialog::new().set_title("Choose trusted BlackBox Publisher engine checkout").pick_folder().await;
+    selected.map(|folder| {
+        let root=folder.path().canonicalize().map_err(|e|e.to_string())?;
+        resolve(&root,"scripts/render-book.mjs")?;
+        resolve(&root,"node_modules/@vivliostyle/cli/package.json")?;
+        root.to_str().map(str::to_owned).ok_or("Invalid engine path".into())
+    }).transpose()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
