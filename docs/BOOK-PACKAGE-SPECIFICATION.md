@@ -54,3 +54,6 @@ Section title is optional display metadata; rename changes this field, not sourc
 
 ## Library discovery
 Open Library selects a parent directory. Immediate child directories containing book.json are scanned in deterministic folder order, validated, and displayed by title. Duplicate IDs and invalid manifests are reported; only the first valid duplicate is listed. Refresh rescans without changing the open manuscript. Book switching protects unsaved drafts. Nested libraries and persistent library settings are not yet supported.
+
+## Blackbox Protocol publication collection
+The shared preset `templates/blackbox-publications.json` contains the twelve F29 publications with owner-approved Player Handbook naming. New Book can prefill any title. New Collection creates a fresh blackbox-protocol directory with all twelve independent starter packages, refuses an existing collection folder, and reports partial failures without deleting source files. No release order or completed manuscript content is implied.

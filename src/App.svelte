@@ -1,4 +1,5 @@
 <script lang="ts">
+  import publicationTitles from '../templates/blackbox-publications.json';
   import fixture from '../prototype/book.json';
   import title from '../prototype/manuscript/title.md?raw';
   import chapter from '../prototype/manuscript/chapter.md?raw';
@@ -29,6 +30,8 @@
   let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== originalCss);
 
   let creating = $state(false);
+  let collectionMode = $state(false);
+  let preset = $state('');
   let newTitle = $state('');
   let newAuthor = $state('');
   let newTemplate = $state('blackbox');
@@ -42,6 +45,17 @@
     pdfUrl = '';
   }
 
+  async function createCollection() {
+    if (busy || (dirty && !confirm('Discard unsaved changes?'))) return;
+    busy = true; message = '';
+    try {
+      const result = await invoke<{library:Library;created:string[];errors:string[]} | null>('create_collection',{author:newAuthor,pageSize});
+      if (!result) return;
+      library = result.library;
+      message = result.created.length + ' of 12 publications created. ' + result.errors.join('; ');
+      if (!result.errors.length) { creating = false; collectionMode = false; }
+    } catch(error) { message = String(error); } finally { busy = false; }
+  }
   async function createBook() {
     if (busy || !newTitle.trim() || (dirty && !confirm('Discard unsaved changes?'))) return;
     busy = true; message = '';
@@ -137,7 +151,8 @@
   <div class="toolbar">
     <button aria-pressed={sidebar} onclick={() => sidebar = !sidebar}>Library</button>
     <button aria-pressed={preview} onclick={() => preview = !preview}>Preview</button>
-    <button disabled={busy} onclick={() => creating = true}>New book</button>
+    <button disabled={busy} onclick={() => { collectionMode = false; creating = true; }}>New book</button>
+    <button disabled={busy} onclick={() => { collectionMode = true; creating = true; }}>New collection</button>
     <button disabled={busy} onclick={openBook}>Open book</button>
     <button disabled={!root || busy} onclick={saveCurrent}>Save file</button>
     <button onclick={downloadDraft}>Download draft</button>
@@ -146,14 +161,20 @@
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
-    <form onsubmit={(event) => { event.preventDefault(); void createBook(); }}>
-      <h2>New book</h2>
-      <label>Book title<input required maxlength="160" bind:value={newTitle} disabled={busy}></label>
+    <form onsubmit={(event) => { event.preventDefault(); void (collectionMode ? createCollection() : createBook()); }}>
+      <h2>{collectionMode ? 'New Blackbox Protocol collection' : 'New book'}</h2>
+      {#if collectionMode}
+        <p>Creates all 12 publication packages in a new blackbox-protocol folder.</p>
+        <ul>{#each publicationTitles as name}<li>{name}</li>{/each}</ul>
+      {:else}
+        <label>Publication preset<select bind:value={preset} onchange={() => { if(preset) {newTitle=preset;newTemplate='blackbox';} }} disabled={busy}><option value="">Custom book</option>{#each publicationTitles as name}<option value={name}>{name}</option>{/each}</select></label>
+        <label>Book title<input required maxlength="160" bind:value={newTitle} disabled={busy}></label>
+      {/if}
       <label>Author<input bind:value={newAuthor} disabled={busy}></label>
-      <label>Template<select bind:value={newTemplate} disabled={busy}><option value="blackbox">BlackBox Protocol (starter)</option><option value="blank">Blank</option></select></label>
+      {#if !collectionMode}<label>Template<select bind:value={newTemplate} disabled={busy}><option value="blackbox">BlackBox Protocol (starter)</option><option value="blank">Blank</option></select></label>{/if}
       <label>Page size<select bind:value={pageSize} disabled={busy}><option value="letter">US Letter</option><option value="a4">A4</option></select></label>
       <p>Choose a parent folder. A new book folder will be created inside it.</p>
-      <div class="toolbar"><button type="submit" disabled={busy || !newTitle.trim()}>Choose folder &amp; create</button><button type="button" disabled={busy} onclick={() => creating = false}>Cancel</button></div>
+      <div class="toolbar"><button type="submit" disabled={busy || (!collectionMode && !newTitle.trim())}>Choose folder &amp; create</button><button type="button" disabled={busy} onclick={() => creating = false}>Cancel</button></div>
       <p role="status">{message}</p>
     </form>
   </section>

@@ -202,6 +202,27 @@ pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String>
     if !library.books.iter().any(|b| b.root==book_root) { return Err("Book is not in this library".into()); }
     load(Path::new(&book_root))
 }
+
+#[derive(Serialize)]
+pub struct CollectionResult { library: Library, created: Vec<String>, errors: Vec<String> }
+#[tauri::command]
+pub async fn create_collection(author:String,page_size:String) -> Result<Option<CollectionResult>,String> {
+    let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/blackbox-publications.json")).map_err(|e| e.to_string())?;
+    let selected=rfd::AsyncFileDialog::new().set_title("Choose parent folder for Blackbox Protocol collection").pick_folder().await;
+    let Some(folder)=selected else {return Ok(None)};
+    let parent=folder.path().canonicalize().map_err(|e| e.to_string())?;
+    let root=parent.join("blackbox-protocol");
+    fs::create_dir(&root).map_err(|e| format!("Collection folder must not already exist: {e}"))?;
+    let mut created=Vec::new();
+    let mut errors=Vec::new();
+    for title in titles {
+        match create_package(&root,&title,&author,"blackbox",&page_size) {
+            Ok(_) => created.push(title),
+            Err(e) => errors.push(format!("{title}: {e}")),
+        }
+    }
+    Ok(Some(CollectionResult {library:scan_library(&root)?,created,errors}))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +261,14 @@ mod tests {
         let second=scan_library(dir.path()).unwrap();
         assert_eq!(second.books.len(),1);
         assert_eq!(second.warnings.len(),1);
+    }
+    #[test] fn publication_preset_has_twelve_unique_packages() {
+        let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/blackbox-publications.json")).unwrap();
+        assert_eq!(titles.len(),12);
+        assert!(titles.contains(&"Player Handbook".to_string()));
+        let dir=tempfile::tempdir().unwrap();
+        for title in titles {create_package(dir.path(),&title,"Author","blackbox","letter").unwrap();}
+        assert_eq!(scan_library(dir.path()).unwrap().books.len(),12);
     }
     #[test] fn rejects_traversal() {
         let dir = tempfile::tempdir().unwrap();
