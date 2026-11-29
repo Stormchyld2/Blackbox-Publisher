@@ -23,13 +23,17 @@
   let sectionTitle = $state('');
   let root = $state('');
   let busy = $state(false);
+  let rendering = $state(false);
   let message = $state('');
   let drafts = $state([...originals]);
   let stylesheet = $state(css);
   let selected = $state(0);
   let openTabs = $state<number[]>([0]);
   let session = $state(0);
-  let autoRefresh = $state(false);
+  let autoRefresh = $state(true);
+  let renderedSignature = $state('');
+  let attemptedSignature = $state('');
+  let signature = $derived(JSON.stringify([session,drafts,stylesheet]));
   function selectDocument(index:number) {
     if(!openTabs.includes(index)) openTabs=[...openTabs,index];
     if(index===-1) tab='CSS'; else {selected=index;tab='Markdown';}
@@ -63,6 +67,7 @@
     originalCss = result.stylesheet; stylesheet = result.stylesheet;
     manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown'; openTabs=[0]; session++;
     pdfData = null;
+    renderedSignature='';attemptedSignature='';
   }
 
   async function createCollection() {
@@ -146,7 +151,7 @@
       if (isCss) originalCss = content; else originals[index] = content;
       message = 'Saved to disk.'; saved=true;
     } catch (error) { message = String(error); } finally { busy = false; }
-    if(saved && autoRefresh && !dirty && engineReady) await render(false);
+    if(saved && autoRefresh && engineReady && renderedSignature!==signature) attemptedSignature='';
   }
 
   onMount(() => {
@@ -154,15 +159,24 @@
       engineReady=!!result;engineStatus=result?'Vivliostyle ready':'Integrated renderer missing. Extract the complete portable package.';
     }).catch(error=>{engineStatus=String(error);});
   });
+  $effect(()=>{
+    const current=signature;
+    if(!autoRefresh||!engineReady||busy||view!=='workspace'||!preview||current===renderedSignature||current===attemptedSignature)return;
+    const timer=setTimeout(()=>{void render(false);},1200);
+    return ()=>clearTimeout(timer);
+  });
   async function render(exportPdf:boolean, chapterOnly=false) {
     if (!engineReady || busy) return;
-    busy=true;message='Rendering publication…';
+    const current=signature;
+    if(!chapterOnly)attemptedSignature=current;
+    busy=true;rendering=true;message='Rendering publication…';
     try {
       const result=await invoke<number[]|null>('render_book',{root,expected:manifest,section:chapterOnly?selected:null,export:exportPdf,drafts:[...drafts],stylesheet});
       if (!result) {message='Export canceled.';return;}
       pdfData=new Uint8Array(result);
+      if(!chapterOnly)renderedSignature=current;
       preview=true;message=exportPdf?'PDF saved.':'Preview rendered.';
-    } catch(error) {message=String(error);} finally {busy=false;}
+    } catch(error) {message=String(error);} finally {rendering=false;busy=false;}
   }
   async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
@@ -192,7 +206,7 @@
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
   </nav>
-  <div class="header-status"><span class:ready={engineReady} class="dot"></span>{engineReady?'Vivliostyle ready':'Renderer unavailable'}</div>
+  <div class="header-status"><span class:ready={engineReady} class="dot"></span>{engineReady?'Engine Ready':'Engine Offline'}</div>
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
@@ -238,7 +252,7 @@
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">OUTPUT &amp; VALIDATION</div><h1>Publishing center</h1><p class="lede">{book.title} · {book.sections.length} sections</p>
   <div class="publish-grid">
     <section><h2>Rendering engine</h2><p>{engineStatus}</p></section>
-    <section><h2>Publication checks</h2><p>Save all edits before rendering.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
+    <section><h2>Publication checks</h2><p>Preview and export use the current manuscript drafts.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
     <section><h2>PDF output</h2><p>Render the full publication or selected section.</p><div class="toolbar"><button disabled={busy||!engineReady} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||!engineReady} onclick={()=>render(true,true)}>Export section</button></div></section>
   </div></div></main>
 {/if}
@@ -299,18 +313,18 @@
     {#key session}
       {#each book.sections as section,index (section.path)}
         <div class="editor-slot" hidden={tab!=='Markdown'||selected!==index}>
-          <SourceEditor mode="Markdown" value={drafts[index]} disabled={busy} onchange={value=>drafts[index]=value}/>
+          <SourceEditor mode="Markdown" value={drafts[index]} disabled={busy&&!rendering} onchange={value=>drafts[index]=value}/>
         </div>
       {/each}
-      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={busy} onchange={value=>stylesheet=value}/></div>
+      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={busy&&!rendering} onchange={value=>stylesheet=value}/></div>
     {/key}
     <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
   </main>
   {#if preview}
     <aside class="preview">
-      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label><button onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
+      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label><button disabled={busy||!engineReady} onclick={()=>render(false)}>Refresh</button><button disabled={busy} onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
       {#if pdfData}
-        <PdfViewer data={pdfData}/>
+        {#key pdfData}<PdfViewer data={pdfData}/>{/key}
       {:else}
         <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>{engineStatus}</p></div>
       {/if}
