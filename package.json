@@ -1,0 +1,17 @@
+{
+  "name": "blackbox-publisher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build:pdf": "vivliostyle build",
+    "preview": "vivliostyle preview",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@vivliostyle/cli": "11.6.0"
+  }
+}
