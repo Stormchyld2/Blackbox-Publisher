@@ -245,7 +245,12 @@ pub async fn render_book(root:String, expected:String, section:Option<usize>, ex
         cmd.arg(runner).arg(&root).arg(work.path()).arg(section.map(|i|i.to_string()).unwrap_or_else(||"all".into())).current_dir(&engine);
         #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
         let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;
-        if !output.status.success() {return Err(format!("Vivliostyle failed ({}): {}",output.status,String::from_utf8_lossy(&output.stderr).chars().take(4000).collect::<String>()));}
+        if !output.status.success() {
+            let diagnostic=format!("Renderer exit {}\nSTDOUT:\n{}\nSTDERR:\n{}",output.status,String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
+            let log=std::env::temp_dir().join("blackbox-publisher-render-error.log");
+            let _=fs::write(&log,&diagnostic);
+            return Err(format!("{}\nDiagnostic log: {}",diagnostic.chars().take(6000).collect::<String>(),log.display()));
+        }
         let pdf=fs::read(work.path().join("publication.pdf")).map_err(|e|e.to_string())?;
         if !pdf.starts_with(b"%PDF-") {return Err("Renderer did not produce a PDF".into());}
         if export {

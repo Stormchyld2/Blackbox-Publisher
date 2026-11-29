@@ -71,7 +71,15 @@ jobs:
           Copy-Item docs/THIRD-PARTY-LICENSES.md "$portable/"
           Copy-Item docs/PORTABLE-WINDOWS.md "$portable/"
           $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'portable-render-test')
-          & "$engine/node.exe" "$engine/scripts/render-book.mjs" prototype $work.FullName all
+          $book = Get-Content "$engine/prototype/book.json" -Raw | ConvertFrom-Json
+          $drafts = @($book.sections | ForEach-Object { Get-Content (Join-Path "$engine/prototype" $_.path) -Raw })
+          $drafts[1] += "`n`nPortable draft regression marker.`n"
+          @{drafts=$drafts;stylesheet=(Get-Content (Join-Path "$engine/prototype" $book.css) -Raw)} | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $work.FullName "drafts.json") -Encoding utf8NoBOM
+          $rootPath = "\\?\" + (Join-Path $engine "prototype")
+          $workPath = "\\?\" + $work.FullName
+          Push-Location $engine
+          & "$engine/node.exe" "$engine/scripts/render-book.mjs" $rootPath $workPath all
+          Pop-Location
           if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $work.FullName 'publication.pdf'))) { throw 'Portable rendering failed' }
       - uses: actions/upload-artifact@v4
         with:

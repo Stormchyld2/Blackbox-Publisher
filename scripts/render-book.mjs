@@ -5,8 +5,16 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const [rootArg, workArg, sectionArg] = process.argv.slice(2);
-let root = realpathSync(rootArg);
-const work = realpathSync(workArg);
+// Rust canonicalize emits extended-length Windows paths; browser and URL tooling
+// expect ordinary drive/UNC paths.
+function normalPath(p){
+  if(process.platform!=='win32')return p;
+  if(p.startsWith('\\\\?\\UNC\\'))return '\\\\'+p.slice(8);
+  if(p.startsWith('\\\\?\\'))return p.slice(4);
+  return p;
+}
+let root = realpathSync(normalPath(rootArg));
+const work = realpathSync(normalPath(workArg));
 function source(path) {
   if (typeof path !== 'string' || isAbsolute(path) || path.split(/[\\/]/).some(p=>!p || p==='..' || p==='.' || p.includes(':'))) throw Error('Invalid source path');
   const full = realpathSync(resolve(root,path));
