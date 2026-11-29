@@ -15,21 +15,25 @@ jobs:
       - run: npm install
       - run: npm run check
       - run: npm install --no-save @tauri-apps/cli@2
-      - name: Generate temporary Windows icon
+      - name: Generate application icon from approved emblem
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
           New-Item -ItemType Directory -Force src-tauri/icons
-          $bitmap = New-Object System.Drawing.Bitmap(32,32)
+          $source = [System.Drawing.Image]::FromFile("$pwd/public/images/blackbox-publisher-logo.png")
+          $side = [Math]::Min($source.Height, [int]($source.Width * 0.295))
+          $bitmap = New-Object System.Drawing.Bitmap(64,64)
           $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-          $graphics.Clear([System.Drawing.Color]::FromArgb(28,28,31))
-          $graphics.FillRectangle([System.Drawing.Brushes]::Firebrick,8,8,16,16)
+          $graphics.Clear([System.Drawing.Color]::Transparent)
+          $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $graphics.DrawImage($source, [System.Drawing.Rectangle]::new(0,0,64,64), [System.Drawing.Rectangle]::new(0,0,$side,$source.Height), [System.Drawing.GraphicsUnit]::Pixel)
           $icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
           $stream = [System.IO.File]::Create("$pwd/src-tauri/icons/icon.ico")
           $icon.Save($stream)
           $stream.Dispose()
           $graphics.Dispose()
           $bitmap.Dispose()
+          $source.Dispose()
       - run: npx tauri build --no-bundle
       - uses: actions/upload-artifact@v4
         with:

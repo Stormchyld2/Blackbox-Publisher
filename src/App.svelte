@@ -35,7 +35,7 @@
 </script>
 
 <header class="topbar">
-  <div class="brand"><span class="mark" aria-hidden="true">◆</span><div>BLACKBOX <strong>PUBLISHER</strong><small>PUBLICATION WORKSPACE</small></div></div>
+  <div class="brand"><img class="brand-logo" src="/images/blackbox-publisher-logo.png" alt="BlackBox Publisher"></div>
   <div class="toolbar">
     <button aria-pressed={sidebar} onclick={() => sidebar = !sidebar}>Library</button>
     <button aria-pressed={preview} onclick={() => preview = !preview}>Preview</button>
