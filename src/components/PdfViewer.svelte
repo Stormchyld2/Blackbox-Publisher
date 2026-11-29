@@ -10,7 +10,7 @@
  let thumbStart=$state(1);
  $effect(()=>{
    const source=url;let active=true;doc=null;page=1;thumbStart=1;thumbnails={};error='';loading=true;
-   const task=getDocument({url:source,isEvalSupported:false});
+   const task=getDocument({url:source});
    task.promise.then(d=>{if(active){doc=d;loading=false;}}).catch(e=>{if(active){error=String(e);loading=false;}});
    return ()=>{active=false;void task.destroy().catch(()=>{});};
  });
@@ -53,7 +53,7 @@
  <input aria-label="Page number" type="number" min="1" max={doc?.numPages||1} value={page} onchange={e=>page=Math.max(1,Math.min(doc?.numPages||1,Number(e.currentTarget.value)||1))}/>
  <span>/ {doc?.numPages||0}</span>
  <button disabled={!doc||page>=doc.numPages} onclick={()=>page=Math.min(doc?.numPages||1,page+(spread?2:1))}>Next</button>
- <button onclick={()=>{fit='manual';zoom=Math.max(25,zoom-25);}}>−</button><span>{fit==='manual'?zoom+'%':fit==='page'?'Fit page':'Fit width'}</span><button onclick={()=>{fit=false;zoom=Math.min(250,zoom+25);}}>+</button>
+ <button onclick={()=>{fit='manual';zoom=Math.max(25,zoom-25);}}>−</button><span>{fit==='manual'?zoom+'%':fit==='page'?'Fit page':'Fit width'}</span><button onclick={()=>{fit='manual';zoom=Math.min(250,zoom+25);}}>+</button>
  <button aria-pressed={fit==='width'} onclick={()=>fit='width'}>Fit width</button><button aria-pressed={fit==='page'} onclick={()=>fit='page'}>Fit page</button><button aria-pressed={thumbs} onclick={()=>thumbs=!thumbs}>Thumbnails</button><button aria-pressed={spread} onclick={()=>spread=!spread}>Spread</button>
 </div>
 {#if thumbs&&doc}

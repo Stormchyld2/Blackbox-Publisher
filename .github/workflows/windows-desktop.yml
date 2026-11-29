@@ -62,7 +62,7 @@ jobs:
           npm ci --omit=dev
           if ($LASTEXITCODE -ne 0) { throw 'Engine dependency installation failed' }
           $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $engine 'browsers'
-          npx --no-install playwright install chromium
+          npx --no-install playwright-core install chromium
           if ($LASTEXITCODE -ne 0) { throw 'Browser installation failed' }
           Pop-Location
           Copy-Item docs/THIRD-PARTY-LICENSES.md "$portable/"
