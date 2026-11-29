@@ -7,6 +7,8 @@
   import css from '../prototype/book.css?raw';
 
   import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, FileDown, RefreshCw, FileText, Settings, Layers, ChevronRight } from 'lucide-svelte';
+  import SourceEditor from './components/SourceEditor.svelte';
+  import PdfViewer from './components/PdfViewer.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null}[]};
@@ -278,18 +280,16 @@
         <button class:active={tab === mode} onclick={() => tab = mode as 'Markdown' | 'CSS'}>{mode}</button>
       {/each}
     </nav>
-    {#if tab === 'Markdown'}
-      <textarea aria-label="Markdown source" disabled={busy} spellcheck="false" bind:value={drafts[selected]}></textarea>
-    {:else}
-      <textarea aria-label="Book CSS" disabled={busy} spellcheck="false" bind:value={stylesheet}></textarea>
-    {/if}
+    {#key root + ':' + tab + ':' + selected}
+      <SourceEditor mode={tab} value={tab==='CSS'?stylesheet:drafts[selected]} disabled={busy} onchange={value=>{if(tab==='CSS')stylesheet=value;else drafts[selected]=value;}}/>
+    {/key}
     <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
   </main>
   {#if preview}
     <aside class="preview">
       <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
       {#if pdfUrl}
-        <iframe title="Selected publication PDF" src={pdfUrl}></iframe>
+        <PdfViewer url={pdfUrl}/>
       {:else}
         <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>Select the installed engine and save all edits before rendering.</p></div>
       {/if}
