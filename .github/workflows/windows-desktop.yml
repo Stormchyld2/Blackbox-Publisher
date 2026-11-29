@@ -1,0 +1,38 @@
+name: Windows desktop prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/publisher-workspace]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install
+      - run: npm run check
+      - run: npm install --no-save @tauri-apps/cli@2
+      - name: Generate temporary Windows icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force src-tauri/icons
+          $bitmap = New-Object System.Drawing.Bitmap(32,32)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::FromArgb(28,28,31))
+          $graphics.FillRectangle([System.Drawing.Brushes]::Firebrick,8,8,16,16)
+          $icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
+          $stream = [System.IO.File]::Create("$pwd/src-tauri/icons/icon.ico")
+          $icon.Save($stream)
+          $stream.Dispose()
+          $graphics.Dispose()
+          $bitmap.Dispose()
+      - run: npx tauri build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlackBox-Publisher-Windows-x64
+          path: src-tauri/target/release/blackbox-publisher.exe
+          if-no-files-found: error
