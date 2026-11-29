@@ -6,6 +6,7 @@
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
+  import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, FileDown, RefreshCw, FileText, Settings, Layers, ChevronRight } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null}[]};
@@ -25,6 +26,7 @@
   let stylesheet = $state(css);
   let selected = $state(0);
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
+  let view = $state<'dashboard'|'workspace'|'publish'>('dashboard');
   let sidebar = $state(true);
   let preview = $state(true);
   let engineRoot = $state('');
@@ -40,7 +42,7 @@
   let pageSize = $state('letter');
 
   function adopt(result: Loaded) {
-    book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
+    view = 'workspace'; book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
     originalCss = result.stylesheet; stylesheet = result.stylesheet;
     manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown';
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
@@ -77,7 +79,7 @@
     } catch (error) { message = String(error); } finally { busy = false; }
   }
   async function switchBook(bookRoot:string) {
-    if (!library || !bookRoot || busy || bookRoot===root) return;
+    if (!library || !bookRoot || busy || bookRoot===root) { if(bookRoot===root) view='workspace'; return; }
     if (dirty && !confirm('Discard unsaved changes and switch books?')) return;
     busy = true; message = '';
     try { adopt(await invoke<Loaded>('open_library_book',{root:library.root,bookRoot})); }
@@ -172,19 +174,12 @@
 
 <header class="topbar">
   <div class="brand"><img class="brand-logo" src="/images/blackbox-publisher-logo.png" alt="BlackBox Publisher"></div>
-  <div class="toolbar">
-    <button aria-pressed={sidebar} onclick={() => sidebar = !sidebar}>Library</button>
-    <button aria-pressed={preview} onclick={() => preview = !preview}>Preview</button>
-    <button disabled={busy} onclick={() => { collectionMode = false; creating = true; }}>New book</button>
-    <button disabled={busy} onclick={() => { collectionMode = true; creating = true; }}>New collection</button>
-    <button disabled={busy} onclick={openBook}>Open book</button>
-    <button disabled={!root || busy} onclick={saveCurrent}>Save file</button>
-    <button onclick={downloadDraft}>Download draft</button>
-    <button disabled={busy} onclick={chooseEngine}>Select engine</button>
-    <button disabled={busy || dirty || !root || !engineRoot} onclick={() => render(false)}>Render preview</button>
-    <button disabled={busy || dirty || !root || !engineRoot} onclick={() => render(true)}>Export PDF</button>
-    <button disabled={busy || dirty || !root || !engineRoot} onclick={() => render(true,true)}>Export section</button>
-  </div>
+  <nav class="main-nav" aria-label="Main navigation">
+    <button class:active={view==='dashboard'} onclick={()=>view='dashboard'}><LayoutDashboard size={17}/> Dashboard</button>
+    <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
+    <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
+  </nav>
+  <div class="header-status"><span class:ready={!!engineRoot} class="dot"></span>{engineRoot?'Engine ready':'Engine not selected'}</div>
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
@@ -206,6 +201,35 @@
     </form>
   </section>
 {/if}
+{#if view==='dashboard'}
+  <main class="dashboard">
+    <div class="dashboard-inner">
+      <div class="eyebrow">PUBLICATION STUDIO</div>
+      <h1>Your publishing workspace</h1>
+      <p class="lede">Create, organize and produce your books from one place.</p>
+      <div class="action-grid">
+        <button disabled={busy} onclick={()=>{collectionMode=false;creating=true;}}><Plus size={26}/><strong>New book</strong><span>Start a publication from a template</span></button>
+        <button disabled={busy} onclick={()=>{collectionMode=true;creating=true;}}><LibraryBig size={26}/><strong>New collection</strong><span>Create the twelve Blackbox publications</span></button>
+        <button disabled={busy} onclick={openBook}><FolderOpen size={26}/><strong>Open book</strong><span>Continue an existing book package</span></button>
+        <button disabled={busy} onclick={()=>chooseLibrary()}><BookOpen size={26}/><strong>Open library</strong><span>Browse your publication collection</span></button>
+      </div>
+      <div class="dashboard-heading"><h2>Publication library</h2>{#if library}<button disabled={busy} onclick={()=>chooseLibrary(true)}><RefreshCw size={15}/> Refresh</button>{/if}</div>
+      {#if library}
+        <p class="muted">{library.root}</p>
+        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>BLACKBOX PUBLISHER</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
+        {#each library.warnings as warning}<p class="muted">{warning}</p>{/each}
+      {:else}<div class="empty-library"><LibraryBig size={30}/><p>Open a library to display your books here.</p><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
+    </div>
+  </main>
+{:else if view==='publish'}
+  <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">OUTPUT &amp; VALIDATION</div><h1>Publishing center</h1><p class="lede">{book.title} · {book.sections.length} sections</p>
+  <div class="publish-grid">
+    <section><h2>Rendering engine</h2><p>{engineRoot||'No engine selected'}</p><button disabled={busy} onclick={chooseEngine}><Settings size={16}/> Select engine</button></section>
+    <section><h2>Publication checks</h2><p>Save all edits before rendering.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
+    <section><h2>PDF output</h2><p>Render the full publication or selected section.</p><div class="toolbar"><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true,true)}>Export section</button></div></section>
+  </div></div></main>
+{:else}
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={!root||busy} onclick={saveCurrent}><Save size={16}/> Save</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -223,13 +247,15 @@
       {:else}
         <select id="book"><option>{book.title}</option></select>
       {/if}
-      <div class="section-label">MANUSCRIPT</div>
+      <details open class="nav-group"><summary>MANUSCRIPT</summary>
       {#each book.sections as section, i}
         <button class:active={selected === i && tab === 'Markdown'} class="tree" onclick={() => { selected = i; tab = 'Markdown'; }}>
-          <span class="file-icon">▤</span>{section.title || section.path.split('/').at(-1)}
+          <FileText size={15}/>{section.title || section.path.split('/').at(-1)}
         </button>
       {/each}
+      </details>
       {#if root}
+        <details class="nav-group"><summary>SECTION TOOLS</summary>
         <label>Section type<select bind:value={sectionKind}><option value="chapter">Chapter</option><option value="front-matter">Front matter</option><option value="appendix">Appendix</option><option value="back-matter">Back matter</option></select></label>
         <label>Section title<input bind:value={sectionTitle} maxlength="160"></label>
         <button disabled={busy || dirty || !sectionTitle.trim()} onclick={() => manage('add')}>Add section</button>
@@ -238,6 +264,7 @@
         <button disabled={busy || dirty} onclick={() => manage('rename')}>Rename display title</button>
         <button disabled={busy || dirty || book.sections.length===1} onclick={() => manage('remove')}>Remove from publication</button>
         <button disabled={busy} onclick={validateBook}>Validate book</button>
+        </details>
       {/if}
       <div class="section-label">PRESENTATION</div>
       <button class="tree" class:active={tab === 'CSS'} onclick={() => tab = 'CSS'}>◈ Book stylesheet</button>
@@ -256,7 +283,7 @@
     {:else}
       <textarea aria-label="Book CSS" disabled={busy} spellcheck="false" bind:value={stylesheet}></textarea>
     {/if}
-    <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
+    <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
   </main>
   {#if preview}
     <aside class="preview">
@@ -269,3 +296,6 @@
     </aside>
   {/if}
 </div>
+
+{/if}
+<div class="app-status" role="status"><span>{busy?'Working…':dirty?'Unsaved changes':'Ready'}</span><span>{message}</span></div>
