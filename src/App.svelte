@@ -27,6 +27,20 @@
   let drafts = $state([...originals]);
   let stylesheet = $state(css);
   let selected = $state(0);
+  let openTabs = $state<number[]>([0]);
+  let session = $state(0);
+  let autoRefresh = $state(false);
+  function selectDocument(index:number) {
+    if(!openTabs.includes(index)) openTabs=[...openTabs,index];
+    if(index===-1) tab='CSS'; else {selected=index;tab='Markdown';}
+  }
+  function closeDocument(index:number) {
+    if(openTabs.length===1)return;
+    openTabs=openTabs.filter(i=>i!==index);
+    if((tab==='CSS'?-1:selected)===index)selectDocument(openTabs[0]);
+  }
+  function documentDirty(index:number){return index===-1?stylesheet!==originalCss:drafts[index]!==originals[index];}
+
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
   let view = $state<'dashboard'|'workspace'|'publish'>('dashboard');
   let sidebar = $state(true);
@@ -46,7 +60,7 @@
   function adopt(result: Loaded) {
     view = 'workspace'; book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
     originalCss = result.stylesheet; stylesheet = result.stylesheet;
-    manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown';
+    manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown'; openTabs=[0]; session++;
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
     pdfUrl = '';
   }
@@ -109,7 +123,7 @@
       const result = await invoke<Loaded>('manage_section', {root, expected:manifest, action, index, title:title || '', kind:sectionKind});
       adopt(result);
       selected = action === 'add' ? book.sections.length-1 : Math.max(0,Math.min(book.sections.length-1,index+(action==='up'?-1:action==='down'?1:0)));
-      sectionTitle = ''; message = 'Publication sections updated.';
+      selectDocument(selected); sectionTitle = ''; message = 'Publication sections updated.';
     } catch (error) { message = String(error); } finally { busy = false; }
   }
   async function validateBook() {
@@ -125,12 +139,14 @@
     const index = selected;
     const isCss = tab === 'CSS';
     const content = isCss ? stylesheet : drafts[index];
+    let saved=false;
     try {
       await invoke('save_source', { root, path: isCss ? book.css : book.sections[index].path,
         expected: isCss ? originalCss : originals[index], content });
       if (isCss) originalCss = content; else originals[index] = content;
-      message = 'Saved to disk.';
+      message = 'Saved to disk.'; saved=true;
     } catch (error) { message = String(error); } finally { busy = false; }
+    if(saved && autoRefresh && !dirty && engineRoot) await render(false);
   }
 
   onMount(() => {
@@ -230,7 +246,8 @@
     <section><h2>Publication checks</h2><p>Save all edits before rendering.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
     <section><h2>PDF output</h2><p>Render the full publication or selected section.</p><div class="toolbar"><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true,true)}>Export section</button></div></section>
   </div></div></main>
-{:else}
+{/if}
+<div class="workspace-shell" hidden={view!=='workspace'}>
 <div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={!root||busy} onclick={saveCurrent}><Save size={16}/> Save</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
@@ -251,7 +268,7 @@
       {/if}
       <details open class="nav-group"><summary>MANUSCRIPT</summary>
       {#each book.sections as section, i}
-        <button class:active={selected === i && tab === 'Markdown'} class="tree" onclick={() => { selected = i; tab = 'Markdown'; }}>
+        <button class:active={selected === i && tab === 'Markdown'} class="tree" onclick={() => { selectDocument(i); }}>
           <FileText size={15}/>{section.title || section.path.split('/').at(-1)}
         </button>
       {/each}
@@ -269,25 +286,34 @@
         </details>
       {/if}
       <div class="section-label">PRESENTATION</div>
-      <button class="tree" class:active={tab === 'CSS'} onclick={() => tab = 'CSS'}>◈ Book stylesheet</button>
+      <button class="tree" class:active={tab === 'CSS'} onclick={() => selectDocument(-1)}>◈ Book stylesheet</button>
       <p class="muted">{root || "Bundled sample · open a book folder"}</p>
     </aside>
   {/if}
   <main class="editor">
     <div class="panel-header"><div><small>WORKSPACE</small><h1>{tab === 'CSS' ? 'Book stylesheet' : book.sections[selected].path.split('/').at(-1)}</h1></div><span class="status">{dirty ? 'Unsaved draft' : 'No unsaved changes'}</span></div>
-    <nav class="tabs" aria-label="Editor mode">
-      {#each ['Markdown', 'CSS'] as mode}
-        <button class:active={tab === mode} onclick={() => tab = mode as 'Markdown' | 'CSS'}>{mode}</button>
+    <nav class="tabs document-tabs" aria-label="Open documents">
+      {#each openTabs as index (index)}
+        <div class="document-tab" class:active={(tab==='CSS'?-1:selected)===index}>
+          <button onclick={()=>selectDocument(index)}>{index===-1?'book.css':book.sections[index].title||book.sections[index].path.split('/').at(-1)}{documentDirty(index)?' •':''}</button>
+          <button aria-label="Close document tab" disabled={openTabs.length===1} onclick={()=>closeDocument(index)}>×</button>
+        </div>
       {/each}
+      <button onclick={()=>selectDocument(-1)}>+ CSS</button>
     </nav>
-    {#key root + ':' + tab + ':' + selected}
-      <SourceEditor mode={tab} value={tab==='CSS'?stylesheet:drafts[selected]} disabled={busy} onchange={value=>{if(tab==='CSS')stylesheet=value;else drafts[selected]=value;}}/>
+    {#key session}
+      {#each book.sections as section,index (section.path)}
+        <div class="editor-slot" hidden={tab!=='Markdown'||selected!==index}>
+          <SourceEditor mode="Markdown" value={drafts[index]} disabled={busy} onchange={value=>drafts[index]=value}/>
+        </div>
+      {/each}
+      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={busy} onchange={value=>stylesheet=value}/></div>
     {/key}
     <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
   </main>
   {#if preview}
     <aside class="preview">
-      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
+      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
       {#if pdfUrl}
         <PdfViewer url={pdfUrl}/>
       {:else}
@@ -297,5 +323,5 @@
   {/if}
 </div>
 
-{/if}
+</div>
 <div class="app-status" role="status"><span>{busy?'Working…':dirty?'Unsaved changes':'Ready'}</span><span>{message}</span></div>
