@@ -61,9 +61,15 @@ jobs:
           Push-Location $engine
           npm ci --omit=dev
           if ($LASTEXITCODE -ne 0) { throw 'Engine dependency installation failed' }
-          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $engine 'browsers'
-          npx --no-install playwright-core install chromium
-          if ($LASTEXITCODE -ne 0) { throw 'Browser installation failed' }
+          # Reuse the exact browser downloaded by the successful Vivliostyle render.
+          $cache = Join-Path $env:LOCALAPPDATA 'vivliostyle/browsers'
+          if (!(Test-Path $cache)) { throw "Vivliostyle browser cache missing: $cache" }
+          Copy-Item $cache "$engine/browsers" -Recurse
+          $chrome = @(Get-ChildItem "$engine/browsers" -Recurse -File -Filter chrome.exe)
+          if ($chrome.Count -ne 1) { throw "Expected one cached Chrome executable; found $($chrome.Count)" }
+          $relative = [System.IO.Path]::GetRelativePath($engine, $chrome[0].FullName)
+          Set-Content -Path "$engine/browser-path.txt" -Value $relative -Encoding utf8
+          Write-Host "Bundled browser: $relative"
           Pop-Location
           Copy-Item docs/THIRD-PARTY-LICENSES.md "$portable/"
           Copy-Item docs/PORTABLE-WINDOWS.md "$portable/"

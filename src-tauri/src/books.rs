@@ -236,8 +236,7 @@ pub async fn render_book(root:String, expected:String, engine_root:String, secti
         let work=tempfile::tempdir().map_err(|e|e.to_string())?;
         let bundled_node=engine.join("node.exe");
         let mut cmd=if bundled_node.is_file() {std::process::Command::new(bundled_node)} else {std::process::Command::new("node")};
-        let browsers=engine.join("browsers");
-        if browsers.is_dir() {cmd.env("PLAYWRIGHT_BROWSERS_PATH",&browsers);}
+
         cmd.arg(runner).arg(&root).arg(work.path()).arg(section.map(|i|i.to_string()).unwrap_or_else(||"all".into())).current_dir(&engine);
         #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
         let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;

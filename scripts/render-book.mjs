@@ -1,5 +1,5 @@
 import { defineConfig } from '@vivliostyle/cli';
-import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,16 @@ const book = JSON.parse(readFileSync(source('book.json'),'utf8'));
 if (book.schemaVersion !== 1 || !Array.isArray(book.sections) || !book.sections.length) throw Error('Invalid book');
 const sections = sectionArg === 'all' ? book.sections : [book.sections[Number(sectionArg)]];
 if (sections.some(s=>!s)) throw Error('Invalid section');
+const engineRoot=fileURLToPath(new URL('../',import.meta.url));
+const browserManifest=join(engineRoot,'browser-path.txt');
+let executableBrowser;
+if(existsSync(browserManifest)){
+  executableBrowser=realpathSync(resolve(engineRoot,readFileSync(browserManifest,'utf8').trim()));
+  const rel=relative(engineRoot,executableBrowser);
+  if(rel.startsWith('..')||isAbsolute(rel))throw Error('Bundled browser outside engine');
+}
 const config = defineConfig({
+  ...(executableBrowser?{executableBrowser}:{}),
   title:book.title, language:'en', size:book.pageSize==='a4'?'A4':'letter',
   entry:sections.map(s=>source(s.path)), theme:source(book.css),
   workspaceDir:join(work,'workspace'), output:join(work,'publication.pdf'),
