@@ -6,11 +6,14 @@
   import css from '../prototype/book.css?raw';
 
   import { invoke } from '@tauri-apps/api/core';
-  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string}[]};
-  type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string};
+  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null}[]};
+  type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
   let book = $state<Book>(fixture);
   let originals = $state([title, chapter, reference]);
   let originalCss = $state(css);
+  let manifest = $state('');
+  let sectionKind = $state('chapter');
+  let sectionTitle = $state('');
   let root = $state('');
   let busy = $state(false);
   let message = $state('');
@@ -32,7 +35,7 @@
   function adopt(result: Loaded) {
     book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
     originalCss = result.stylesheet; stylesheet = result.stylesheet;
-    root = result.root; selected = 0; tab = 'Markdown';
+    manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown';
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
     pdfUrl = '';
   }
@@ -55,6 +58,28 @@
       if (!result) return;
       adopt(result);
     } catch (error) { message = String(error); } finally { busy = false; }
+  }
+
+  async function manage(action: string) {
+    if (!root || busy) return;
+    if (dirty) { message = 'Save all changed files before managing sections.'; return; }
+    if (action === 'remove' && !confirm('Remove this section from publication? The source file will be retained.')) return;
+    const title = action === 'rename' ? prompt('New section display title', book.sections[selected].title || book.sections[selected].path.split('/').at(-1)) : sectionTitle;
+    if ((action === 'rename' || action === 'add') && !title?.trim()) return;
+    const index = selected;
+    busy = true; message = '';
+    try {
+      const result = await invoke<Loaded>('manage_section', {root, expected:manifest, action, index, title:title || '', kind:sectionKind});
+      adopt(result);
+      selected = action === 'add' ? book.sections.length-1 : Math.max(0,Math.min(book.sections.length-1,index+(action==='up'?-1:action==='down'?1:0)));
+      sectionTitle = ''; message = 'Publication sections updated.';
+    } catch (error) { message = String(error); } finally { busy = false; }
+  }
+  async function validateBook() {
+    if (!root || busy) return;
+    busy = true;
+    try { message = await invoke<string>('validate_book',{root}); }
+    catch (error) { message = String(error); } finally { busy = false; }
   }
 
   async function saveCurrent() {
@@ -125,9 +150,19 @@
       <div class="section-label">MANUSCRIPT</div>
       {#each book.sections as section, i}
         <button class:active={selected === i && tab === 'Markdown'} class="tree" onclick={() => { selected = i; tab = 'Markdown'; }}>
-          <span class="file-icon">▤</span>{section.path.split('/').at(-1)}
+          <span class="file-icon">▤</span>{section.title || section.path.split('/').at(-1)}
         </button>
       {/each}
+      {#if root}
+        <label>Section type<select bind:value={sectionKind}><option value="chapter">Chapter</option><option value="front-matter">Front matter</option><option value="appendix">Appendix</option><option value="back-matter">Back matter</option></select></label>
+        <label>Section title<input bind:value={sectionTitle} maxlength="160"></label>
+        <button disabled={busy || dirty || !sectionTitle.trim()} onclick={() => manage('add')}>Add section</button>
+        <button disabled={busy || dirty || selected===0} onclick={() => manage('up')}>Move up</button>
+        <button disabled={busy || dirty || selected===book.sections.length-1} onclick={() => manage('down')}>Move down</button>
+        <button disabled={busy || dirty} onclick={() => manage('rename')}>Rename display title</button>
+        <button disabled={busy || dirty || book.sections.length===1} onclick={() => manage('remove')}>Remove from publication</button>
+        <button disabled={busy} onclick={validateBook}>Validate book</button>
+      {/if}
       <div class="section-label">PRESENTATION</div>
       <button class="tree" class:active={tab === 'CSS'} onclick={() => tab = 'CSS'}>◈ Book stylesheet</button>
       <p class="muted">{root || "Bundled sample · open a book folder"}</p>

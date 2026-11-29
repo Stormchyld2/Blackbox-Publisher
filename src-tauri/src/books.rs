@@ -5,9 +5,9 @@ use std::{fs, io::Write, path::{Path, PathBuf, Component}, collections::HashSet}
 #[serde(rename_all="camelCase")]
 struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section> }
 #[derive(Deserialize, Serialize)]
-struct Section { path: String, r#type: String }
+struct Section { path: String, r#type: String, #[serde(default)] title: Option<String> }
 #[derive(Serialize)]
-pub struct Loaded { book: Book, drafts: Vec<String>, stylesheet: String, root: String }
+pub struct Loaded { book: Book, drafts: Vec<String>, stylesheet: String, root: String, manifest: String }
 
 fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let path = Path::new(relative);
@@ -41,7 +41,8 @@ fn load(root: &Path) -> Result<Loaded, String> {
     let book = read_book(&root)?;
     let drafts = book.sections.iter().map(|s| fs::read_to_string(resolve(&root, &s.path)?).map_err(|e| e.to_string())).collect::<Result<Vec<_>,_>>()?;
     let stylesheet = fs::read_to_string(resolve(&root, &book.css)?).map_err(|e| e.to_string())?;
-    Ok(Loaded { book, drafts, stylesheet, root: root.to_str().ok_or("Non-UTF8 root")?.into() })
+    let manifest = fs::read_to_string(resolve(&root, "book.json")?).map_err(|e| e.to_string())?;
+    Ok(Loaded { book, drafts, stylesheet, manifest, root: root.to_str().ok_or("Non-UTF8 root")?.into() })
 }
 #[tauri::command]
 pub async fn open_book() -> Result<Option<Loaded>, String> {
@@ -103,6 +104,63 @@ pub async fn create_book(title: String, author: String, template: String, page_s
     selected.map(|folder| create_package(folder.path(), &title, &author, &template, &page_size)).transpose()
 }
 
+
+#[tauri::command]
+pub fn manage_section(root: String, expected: String, action: String, index: usize, title: String, kind: String) -> Result<Loaded, String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+    let book = read_book(&root)?;
+    let file = resolve(&root, "book.json")?;
+    let original = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    if original != expected { return Err("Manifest changed externally; reopen book.".into()); }
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).map_err(|e| e.to_string())?;
+    let sections = manifest["sections"].as_array_mut().ok_or("Invalid sections")?;
+    let mut created = None;
+    if action == "add" {
+        let folder = match kind.as_str() { "chapter"=>"chapters", "front-matter"=>"front-matter", "appendix"=>"appendices", "back-matter"=>"back-matter", _=>return Err("Invalid section type".into()) };
+        let title = title.trim();
+        if title.is_empty() || title.len()>160 || title.chars().any(char::is_control) { return Err("Invalid title".into()); }
+        let slug = title.chars().map(|c| if c.is_ascii_alphanumeric() {c.to_ascii_lowercase()} else {'-'}).collect::<String>();
+        let slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+        if slug.is_empty() || slug.len()>100 { return Err("Invalid filename".into()); }
+        let dir = root.join("manuscript").join(folder).canonicalize().map_err(|e| e.to_string())?;
+        if !dir.starts_with(&root) || !dir.is_dir() { return Err("Invalid manuscript directory".into()); }
+        let relative = format!("manuscript/{folder}/{slug}.md");
+        let path = dir.join(format!("{slug}.md"));
+        if sections.iter().any(|s| s["path"].as_str()==Some(&relative)) { return Err("Section already exists".into()); }
+        let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
+        output.write_all(format!("# {title}\n\n").as_bytes()).map_err(|e| e.to_string())?;
+        created = Some(path);
+        sections.push(serde_json::json!({"path":relative,"type":kind,"title":title}));
+    } else {
+        if index >= book.sections.len() { return Err("Invalid section index".into()); }
+        match action.as_str() {
+            "up" if index>0 => sections.swap(index,index-1),
+            "down" if index+1<sections.len() => sections.swap(index,index+1),
+            "remove" if sections.len()>1 => { sections.remove(index); },
+            "rename" if !title.trim().is_empty() && title.len()<=160 && !title.chars().any(char::is_control) => { sections[index]["title"]=serde_json::Value::String(title.trim().into()); },
+            _ => return Err("Invalid section operation".into()),
+        }
+    }
+    let result = (|| -> Result<(),String> {
+        let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("Missing parent")?).map_err(|e| e.to_string())?;
+        serde_json::to_writer_pretty(&mut temp,&manifest).map_err(|e| e.to_string())?;
+        temp.write_all(b"\n").map_err(|e| e.to_string())?;
+        temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        if fs::read_to_string(&file).map_err(|e| e.to_string())? != original { return Err("Manifest changed during edit".into()); }
+        temp.persist(&file).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e)=result { return Err(if let Some(path)=created {format!("{e}; new source retained at {}",path.display())} else {e}); }
+    load(&root)
+}
+#[tauri::command]
+pub fn validate_book(root: String) -> Result<String,String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+    let loaded = load(&root)?;
+    let spec: Template = serde_json::from_str(include_str!("../../templates/structure.json")).map_err(|e| e.to_string())?;
+    let missing: Vec<_> = spec.directories.iter().filter(|d| !root.join(d).canonicalize().map(|p| p.starts_with(&root) && p.is_dir()).unwrap_or(false)).collect();
+    Ok(format!("{} sections and stylesheet valid. {}",loaded.book.sections.len(),if missing.is_empty() {"Standard folders present.".into()} else {format!("Missing or invalid folders: {:?}",missing)}))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +172,18 @@ mod tests {
         assert!(loaded.stylesheet.contains("A4"));
         assert!(create_package(dir.path(), "Player Handbook", "Other", "blank", "letter").is_err());
         assert!(fs::read_to_string(dir.path().join("player-handbook/book.json")).unwrap().contains("Author"));
+    }
+    #[test] fn section_edits_preserve_sources_and_metadata() {
+        let dir=tempfile::tempdir().unwrap();
+        let initial=create_package(dir.path(),"Test Book","Author","blank","letter").unwrap();
+        let added=manage_section(initial.root.clone(),initial.manifest,"add".into(),0,"New Chapter".into(),"chapter".into()).unwrap();
+        assert_eq!(added.book.sections.len(),3);
+        assert!(added.manifest.contains("Author"));
+        let moved=manage_section(added.root.clone(),added.manifest,"up".into(),2,String::new(),String::new()).unwrap();
+        assert!(moved.book.sections[1].path.ends_with("new-chapter.md"));
+        let removed=manage_section(moved.root.clone(),moved.manifest,"remove".into(),1,String::new(),String::new()).unwrap();
+        assert_eq!(removed.book.sections.len(),2);
+        assert!(dir.path().join("test-book/manuscript/chapters/new-chapter.md").exists());
     }
     #[test] fn rejects_traversal() {
         let dir = tempfile::tempdir().unwrap();

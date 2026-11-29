@@ -2,7 +2,7 @@
 mod books;
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![books::open_book, books::save_source, books::create_book])
+        .invoke_handler(tauri::generate_handler![books::open_book, books::save_source, books::create_book, books::manage_section, books::validate_book])
         .run(tauri::generate_context!())
         .expect("failed to run BlackBox Publisher");
 }
