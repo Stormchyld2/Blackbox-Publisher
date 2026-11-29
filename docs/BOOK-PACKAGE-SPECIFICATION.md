@@ -51,3 +51,6 @@ The New Book command creates a new slug-named child directory in a selected pare
 
 ## Section management
 Section title is optional display metadata; rename changes this field, not source filenames or headings. New sections append to publication order; move controls reorder manifest entries. Removal retains source files and at least one section. Structural edits require saved drafts and matching manifest snapshot. Validation checks readable Markdown/CSS and standard folders; artwork and inline reference validation is pending.
+
+## Library discovery
+Open Library selects a parent directory. Immediate child directories containing book.json are scanned in deterministic folder order, validated, and displayed by title. Duplicate IDs and invalid manifests are reported; only the first valid duplicate is listed. Refresh rescans without changing the open manuscript. Book switching protects unsaved drafts. Nested libraries and persistent library settings are not yet supported.

@@ -161,6 +161,47 @@ pub fn validate_book(root: String) -> Result<String,String> {
     let missing: Vec<_> = spec.directories.iter().filter(|d| !root.join(d).canonicalize().map(|p| p.starts_with(&root) && p.is_dir()).unwrap_or(false)).collect();
     Ok(format!("{} sections and stylesheet valid. {}",loaded.book.sections.len(),if missing.is_empty() {"Standard folders present.".into()} else {format!("Missing or invalid folders: {:?}",missing)}))
 }
+
+#[derive(Serialize)]
+struct LibraryEntry { id: String, title: String, root: String }
+#[derive(Serialize)]
+pub struct Library { root: String, books: Vec<LibraryEntry>, warnings: Vec<String> }
+fn scan_library(parent: &Path) -> Result<Library,String> {
+    let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+    let mut books = Vec::new();
+    let mut warnings = Vec::new();
+    let mut ids = HashSet::new();
+    let mut entries = fs::read_dir(&parent).map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if !entry.file_type().map_err(|e| e.to_string())?.is_dir() { continue; }
+        let path = entry.path().canonicalize().map_err(|e| e.to_string())?;
+        if !path.starts_with(&parent) || !path.join("book.json").exists() { continue; }
+        match read_book(&path) {
+            Ok(book) => {
+                if !ids.insert(book.id.clone()) { warnings.push(format!("Duplicate book ID {} at {}",book.id,path.display())); continue; }
+                if let Some(root) = path.to_str() { books.push(LibraryEntry { id:book.id,title:book.title,root:root.into() }); }
+                else { warnings.push(format!("Unsupported folder name: {}",path.display())); }
+            }
+            Err(e) => warnings.push(format!("{}: {e}",path.display())),
+        }
+    }
+    books.sort_by(|a,b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    Ok(Library {root:parent.to_str().ok_or("Non-UTF8 library root")?.into(),books,warnings})
+}
+#[tauri::command]
+pub async fn open_library() -> Result<Option<Library>,String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Choose book library folder").pick_folder().await;
+    selected.map(|folder| scan_library(folder.path())).transpose()
+}
+#[tauri::command]
+pub fn refresh_library(root:String) -> Result<Library,String> { scan_library(Path::new(&root)) }
+#[tauri::command]
+pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String> {
+    let library=scan_library(Path::new(&root))?;
+    if !library.books.iter().any(|b| b.root==book_root) { return Err("Book is not in this library".into()); }
+    load(Path::new(&book_root))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +225,21 @@ mod tests {
         let removed=manage_section(moved.root.clone(),moved.manifest,"remove".into(),1,String::new(),String::new()).unwrap();
         assert_eq!(removed.book.sections.len(),2);
         assert!(dir.path().join("test-book/manuscript/chapters/new-chapter.md").exists());
+    }
+    #[test] fn discovers_books_and_reports_duplicate_ids() {
+        let dir=tempfile::tempdir().unwrap();
+        create_package(dir.path(),"Alpha","Author","blank","letter").unwrap();
+        create_package(dir.path(),"Beta","Author","blank","letter").unwrap();
+        fs::create_dir(dir.path().join("unrelated")).unwrap();
+        let first=scan_library(dir.path()).unwrap();
+        assert_eq!(first.books.len(),2);
+        let manifest=dir.path().join("beta/book.json");
+        let mut value:serde_json::Value=serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+        value["id"]=serde_json::json!("alpha");
+        fs::write(manifest,serde_json::to_string(&value).unwrap()).unwrap();
+        let second=scan_library(dir.path()).unwrap();
+        assert_eq!(second.books.len(),1);
+        assert_eq!(second.warnings.len(),1);
     }
     #[test] fn rejects_traversal() {
         let dir = tempfile::tempdir().unwrap();

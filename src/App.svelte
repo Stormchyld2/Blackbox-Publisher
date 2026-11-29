@@ -11,6 +11,8 @@
   let book = $state<Book>(fixture);
   let originals = $state([title, chapter, reference]);
   let originalCss = $state(css);
+  type Library = {root:string;books:{id:string;title:string;root:string}[];warnings:string[]};
+  let library = $state<Library|null>(null);
   let manifest = $state('');
   let sectionKind = $state('chapter');
   let sectionTitle = $state('');
@@ -50,6 +52,21 @@
     } catch (error) { message = String(error); } finally { busy = false; }
   }
 
+  async function chooseLibrary(refresh = false) {
+    if (busy) return;
+    busy = true; message = '';
+    try {
+      const result = refresh && library ? await invoke<Library>('refresh_library',{root:library.root}) : await invoke<Library|null>('open_library');
+      if (result) { library = result; message = result.books.length + ' books discovered.'; }
+    } catch (error) { message = String(error); } finally { busy = false; }
+  }
+  async function switchBook(bookRoot:string) {
+    if (!library || !bookRoot || busy || bookRoot===root) return;
+    if (dirty && !confirm('Discard unsaved changes and switch books?')) return;
+    busy = true; message = '';
+    try { adopt(await invoke<Loaded>('open_library_book',{root:library.root,bookRoot})); }
+    catch (error) { message = String(error); } finally { busy = false; }
+  }
   async function openBook() {
     if (busy || (dirty && !confirm('Discard unsaved changes and open another book?'))) return;
     busy = true; message = '';
@@ -146,7 +163,18 @@
     <aside class="library">
       <div class="section-label">BOOK LIBRARY</div>
       <label for="book">Current book</label>
-      <select id="book"><option>{book.title}</option></select>
+      <button disabled={busy} onclick={() => chooseLibrary()}>Open library</button>
+      {#if library}
+        <button disabled={busy} onclick={() => chooseLibrary(true)}>Refresh library</button>
+        <p class="muted">{library.root}</p>
+        <select id="book" disabled={busy} value={library.books.some(b => b.root===root) ? root : ''} onchange={(event) => { const target=event.currentTarget; const chosen=target.value; target.value=library?.books.some(b=>b.root===root)?root:''; void switchBook(chosen); }}>
+          <option value="">{library.books.length ? 'Select a book' : 'No valid books found'}</option>
+          {#each library.books as entry (entry.root)}<option value={entry.root}>{entry.title}</option>{/each}
+        </select>
+        {#each library.warnings as warning}<p class="muted">{warning}</p>{/each}
+      {:else}
+        <select id="book"><option>{book.title}</option></select>
+      {/if}
       <div class="section-label">MANUSCRIPT</div>
       {#each book.sections as section, i}
         <button class:active={selected === i && tab === 'Markdown'} class="tree" onclick={() => { selected = i; tab = 'Markdown'; }}>
