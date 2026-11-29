@@ -1,11 +1,11 @@
 import { defineConfig } from '@vivliostyle/cli';
-import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, realpathSync, existsSync, cpSync, lstatSync } from 'node:fs';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const [rootArg, workArg, sectionArg] = process.argv.slice(2);
-const root = realpathSync(rootArg);
+let root = realpathSync(rootArg);
 const work = realpathSync(workArg);
 function source(path) {
   if (typeof path !== 'string' || isAbsolute(path) || path.split(/[\\/]/).some(p=>!p || p==='..' || p==='.' || p.includes(':'))) throw Error('Invalid source path');
@@ -13,6 +13,17 @@ function source(path) {
   const rel = relative(root,full);
   if (rel.startsWith('..') || isAbsolute(rel)) throw Error('Source outside book');
   return full;
+}
+const draftFile=join(work,'drafts.json');
+if(existsSync(draftFile)){
+  const snapshot=join(work,'snapshot');
+  cpSync(root,snapshot,{recursive:true,filter:(src)=>{if(lstatSync(src).isSymbolicLink())throw Error('Symbolic links are not supported in draft snapshots');return !['exports','.git','node_modules'].includes(src.split(/[\\/]/).at(-1));}});
+  root=realpathSync(snapshot);
+  const original=JSON.parse(readFileSync(source('book.json'),'utf8'));
+  const changes=JSON.parse(readFileSync(draftFile,'utf8'));
+  if(changes.drafts.length!==original.sections.length)throw Error('Invalid draft count');
+  original.sections.forEach((s,i)=>writeFileSync(source(s.path),changes.drafts[i]));
+  writeFileSync(source(original.css),changes.stylesheet);
 }
 const book = JSON.parse(readFileSync(source('book.json'),'utf8'));
 if (book.schemaVersion !== 1 || !Array.isArray(book.sections) || !book.sections.length) throw Error('Invalid book');

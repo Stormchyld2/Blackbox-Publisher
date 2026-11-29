@@ -225,22 +225,27 @@ pub async fn create_collection(author:String,page_size:String) -> Result<Option<
 }
 
 #[tauri::command]
-pub async fn render_book(root:String, expected:String, engine_root:String, section:Option<usize>, export:bool) -> Result<Option<Vec<u8>>,String> {
+pub async fn render_book(root:String, expected:String, section:Option<usize>, export:bool, drafts:Vec<String>, stylesheet:String) -> Result<Option<Vec<u8>>,String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let root=Path::new(&root).canonicalize().map_err(|e|e.to_string())?;
+        let engine_root=bundled_engine()?.ok_or("Integrated renderer missing; extract the complete portable package.")?;
+        let demo=root.is_empty();
+        let root=if demo {Path::new(&engine_root).join("prototype")} else {Path::new(&root).to_path_buf()};
+        let root=root.canonicalize().map_err(|e|e.to_string())?;
         let book=read_book(&root)?;
-        if fs::read_to_string(resolve(&root,"book.json")?).map_err(|e|e.to_string())? != expected {return Err("Manifest changed; reopen book.".into());}
+        if !demo && fs::read_to_string(resolve(&root,"book.json")?).map_err(|e|e.to_string())? != expected {return Err("Manifest changed; reopen book.".into());}
         if section.is_some_and(|i|i>=book.sections.len()) {return Err("Invalid section".into());}
         let engine=Path::new(&engine_root).canonicalize().map_err(|e|e.to_string())?;
         let runner=resolve(&engine,"scripts/render-book.mjs")?;
         let work=tempfile::tempdir().map_err(|e|e.to_string())?;
+        if drafts.len()!=book.sections.len(){return Err("Draft count does not match book".into());}
+        fs::write(work.path().join("drafts.json"),serde_json::to_vec(&serde_json::json!({"drafts":drafts,"stylesheet":stylesheet})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         let bundled_node=engine.join("node.exe");
         let mut cmd=if bundled_node.is_file() {std::process::Command::new(bundled_node)} else {std::process::Command::new("node")};
 
         cmd.arg(runner).arg(&root).arg(work.path()).arg(section.map(|i|i.to_string()).unwrap_or_else(||"all".into())).current_dir(&engine);
         #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
         let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;
-        if !output.status.success() {return Err(format!("Vivliostyle failed ({}). Check engine installation and book assets.",output.status));}
+        if !output.status.success() {return Err(format!("Vivliostyle failed ({}): {}",output.status,String::from_utf8_lossy(&output.stderr).chars().take(4000).collect::<String>()));}
         let pdf=fs::read(work.path().join("publication.pdf")).map_err(|e|e.to_string())?;
         if !pdf.starts_with(b"%PDF-") {return Err("Renderer did not produce a PDF".into());}
         if export {
@@ -257,18 +262,13 @@ pub fn bundled_engine() -> Result<Option<String>,String> {
     let root=exe.parent().ok_or("Missing executable parent")?.join("engine");
     if !root.is_dir() {return Ok(None);}
     let root=root.canonicalize().map_err(|e|e.to_string())?;
-    for file in ["node.exe","scripts/render-book.mjs","node_modules/@vivliostyle/cli/package.json"] {resolve(&root,file)?;}
+    for file in ["node.exe","scripts/render-book.mjs","node_modules/@vivliostyle/cli/package.json","browser-path.txt","prototype/book.json"] {resolve(&root,file)?;}
     Ok(Some(root.to_str().ok_or("Invalid engine path")?.into()))
 }
 #[tauri::command]
-pub async fn select_engine() -> Result<Option<String>,String> {
-    let selected=rfd::AsyncFileDialog::new().set_title("Choose trusted BlackBox Publisher engine checkout").pick_folder().await;
-    selected.map(|folder| {
-        let root=folder.path().canonicalize().map_err(|e|e.to_string())?;
-        resolve(&root,"scripts/render-book.mjs")?;
-        resolve(&root,"node_modules/@vivliostyle/cli/package.json")?;
-        root.to_str().map(str::to_owned).ok_or("Invalid engine path".into())
-    }).transpose()
+pub fn sample_pdf() -> Result<Vec<u8>,String> {
+    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+    fs::read(exe.parent().ok_or("Missing executable parent")?.join("engine/reference.pdf")).map_err(|e|format!("Reference PDF unavailable: {e}"))
 }
 #[cfg(test)]
 mod tests {

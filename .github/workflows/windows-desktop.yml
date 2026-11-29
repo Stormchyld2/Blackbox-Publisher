@@ -42,11 +42,6 @@ jobs:
           $source.Dispose()
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npx tauri build --no-bundle
-      - uses: actions/upload-artifact@v4
-        with:
-          name: BlackBox-Publisher-Windows-x64
-          path: src-tauri/target/release/blackbox-publisher.exe
-          if-no-files-found: error
       - name: Assemble portable engine and browser
         shell: pwsh
         run: |
@@ -57,6 +52,8 @@ jobs:
           Copy-Item src-tauri/target/release/blackbox-publisher.exe $portable
           Copy-Item (Get-Command node.exe).Source "$engine/node.exe"
           Copy-Item scripts/render-book.mjs "$engine/scripts/"
+          Copy-Item prototype "$engine/prototype" -Recurse
+          Copy-Item (Join-Path $env:RUNNER_TEMP "publisher-render-test/publication.pdf") "$engine/reference.pdf"
           Copy-Item package.json,package-lock.json $engine
           Push-Location $engine
           npm ci --omit=dev

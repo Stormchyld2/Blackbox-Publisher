@@ -2,15 +2,15 @@
  import {getDocument,GlobalWorkerOptions,type PDFDocumentProxy,type RenderTask} from 'pdfjs-dist';
  import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
  GlobalWorkerOptions.workerSrc=worker;
- let {url}:{url:string}=$props();
+ let {data}:{data:Uint8Array}=$props();
  let doc=$state.raw<PDFDocumentProxy|null>(null);
  let page=$state(1),zoom=$state(100),spread=$state(false),fit=$state<'width'|'page'|'manual'>('width'),width=$state(600),height=$state(600),thumbs=$state(false),error=$state(''),loading=$state(false);
  let first=$state<HTMLCanvasElement>(),second=$state<HTMLCanvasElement>();
  let thumbnails=$state<Record<number,string>>({});
  let thumbStart=$state(1);
  $effect(()=>{
-   const source=url;let active=true;doc=null;page=1;thumbStart=1;thumbnails={};error='';loading=true;
-   const task=getDocument({url:source});
+   const source=data.slice();let active=true;doc=null;page=1;thumbStart=1;thumbnails={};error='';loading=true;
+   const task=getDocument({data:source});
    task.promise.then(d=>{if(active){doc=d;loading=false;}}).catch(e=>{if(active){error=String(e);loading=false;}});
    return ()=>{active=false;void task.destroy().catch(()=>{});};
  });

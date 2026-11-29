@@ -45,8 +45,9 @@
   let view = $state<'dashboard'|'workspace'|'publish'>('dashboard');
   let sidebar = $state(true);
   let preview = $state(true);
-  let engineRoot = $state('');
-  let pdfUrl = $state('');
+  let engineReady = $state(false);
+  let engineStatus = $state('Checking integrated renderer…');
+  let pdfData = $state.raw<Uint8Array|null>(null);
   let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== originalCss);
 
   let creating = $state(false);
@@ -61,8 +62,7 @@
     view = 'workspace'; book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
     originalCss = result.stylesheet; stylesheet = result.stylesheet;
     manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown'; openTabs=[0]; session++;
-    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-    pdfUrl = '';
+    pdfData = null;
   }
 
   async function createCollection() {
@@ -146,36 +146,31 @@
       if (isCss) originalCss = content; else originals[index] = content;
       message = 'Saved to disk.'; saved=true;
     } catch (error) { message = String(error); } finally { busy = false; }
-    if(saved && autoRefresh && !dirty && engineRoot) await render(false);
+    if(saved && autoRefresh && !dirty && engineReady) await render(false);
   }
 
   onMount(() => {
     void invoke<string|null>('bundled_engine').then(result => {
-      if (result && !engineRoot) engineRoot=result;
-    }).catch(() => {});
+      engineReady=!!result;engineStatus=result?'Vivliostyle ready':'Integrated renderer missing. Extract the complete portable package.';
+    }).catch(error=>{engineStatus=String(error);});
   });
-  async function chooseEngine() {
-    if (busy) return;
-    busy = true;
-    try { const result=await invoke<string|null>('select_engine'); if(result) {engineRoot=result;message='Rendering engine selected.';} }
-    catch(error) {message=String(error);} finally {busy=false;}
-  }
   async function render(exportPdf:boolean, chapterOnly=false) {
-    if (!root || !engineRoot || busy || dirty) return;
+    if (!engineReady || busy) return;
     busy=true;message='Rendering publication…';
     try {
-      const result=await invoke<number[]|null>('render_book',{root,expected:manifest,engineRoot,section:chapterOnly?selected:null,export:exportPdf});
+      const result=await invoke<number[]|null>('render_book',{root,expected:manifest,section:chapterOnly?selected:null,export:exportPdf,drafts:[...drafts],stylesheet});
       if (!result) {message='Export canceled.';return;}
-      if(pdfUrl) URL.revokeObjectURL(pdfUrl);
-      pdfUrl=URL.createObjectURL(new Blob([new Uint8Array(result)],{type:'application/pdf'}));
+      pdfData=new Uint8Array(result);
       preview=true;message=exportPdf?'PDF saved.':'Preview rendered.';
     } catch(error) {message=String(error);} finally {busy=false;}
   }
-  function openPdf(event: Event) {
+  async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
-    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-    pdfUrl = URL.createObjectURL(file);
+    try {pdfData=new Uint8Array(await file.arrayBuffer());message='PDF opened.';} catch(error){message=String(error);}
+  }
+  async function testViewer(){
+    try {const result=await invoke<number[]>('sample_pdf');pdfData=new Uint8Array(result);preview=true;message='Reference PDF loaded.';}catch(error){message=String(error);}
   }
 
   function downloadDraft() {
@@ -197,7 +192,7 @@
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
   </nav>
-  <div class="header-status"><span class:ready={!!engineRoot} class="dot"></span>{engineRoot?'Engine ready':'Engine not selected'}</div>
+  <div class="header-status"><span class:ready={engineReady} class="dot"></span>{engineReady?'Vivliostyle ready':'Renderer unavailable'}</div>
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
@@ -242,13 +237,13 @@
 {:else if view==='publish'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">OUTPUT &amp; VALIDATION</div><h1>Publishing center</h1><p class="lede">{book.title} · {book.sections.length} sections</p>
   <div class="publish-grid">
-    <section><h2>Rendering engine</h2><p>{engineRoot||'No engine selected'}</p><button disabled={busy} onclick={chooseEngine}><Settings size={16}/> Select engine</button></section>
+    <section><h2>Rendering engine</h2><p>{engineStatus}</p></section>
     <section><h2>Publication checks</h2><p>Save all edits before rendering.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
-    <section><h2>PDF output</h2><p>Render the full publication or selected section.</p><div class="toolbar"><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true,true)}>Export section</button></div></section>
+    <section><h2>PDF output</h2><p>Render the full publication or selected section.</p><div class="toolbar"><button disabled={busy||!engineReady} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||!engineReady} onclick={()=>render(true,true)}>Export section</button></div></section>
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={!root||busy} onclick={saveCurrent}><Save size={16}/> Save</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||dirty||!root||!engineRoot} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={!root||busy} onclick={saveCurrent}><Save size={16}/> Save</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||!engineReady} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -313,11 +308,11 @@
   </main>
   {#if preview}
     <aside class="preview">
-      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
-      {#if pdfUrl}
-        <PdfViewer url={pdfUrl}/>
+      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label><button onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
+      {#if pdfData}
+        <PdfViewer data={pdfData}/>
       {:else}
-        <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>Select the installed engine and save all edits before rendering.</p></div>
+        <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>{engineStatus}</p></div>
       {/if}
     </aside>
   {/if}
