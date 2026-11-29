@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod books;
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![books::open_book, books::save_source])
         .run(tauri::generate_context!())
         .expect("failed to run BlackBox Publisher");
 }

@@ -1,11 +1,19 @@
 <script lang="ts">
-  import book from '../prototype/book.json';
+  import fixture from '../prototype/book.json';
   import title from '../prototype/manuscript/title.md?raw';
   import chapter from '../prototype/manuscript/chapter.md?raw';
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
-  const originals = [title, chapter, reference];
+  import { invoke } from '@tauri-apps/api/core';
+  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string}[]};
+  type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string};
+  let book = $state<Book>(fixture);
+  let originals = $state([title, chapter, reference]);
+  let originalCss = $state(css);
+  let root = $state('');
+  let busy = $state(false);
+  let message = $state('');
   let drafts = $state([...originals]);
   let stylesheet = $state(css);
   let selected = $state(0);
@@ -13,7 +21,35 @@
   let sidebar = $state(true);
   let preview = $state(true);
   let pdfUrl = $state('');
-  let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== css);
+  let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== originalCss);
+
+  async function openBook() {
+    if (busy || (dirty && !confirm('Discard unsaved changes and open another book?'))) return;
+    busy = true; message = '';
+    try {
+      const result = await invoke<Loaded | null>('open_book');
+      if (!result) return;
+      book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
+      originalCss = result.stylesheet; stylesheet = result.stylesheet;
+      root = result.root; selected = 0; tab = 'Markdown';
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+      pdfUrl = '';
+    } catch (error) { message = String(error); } finally { busy = false; }
+  }
+
+  async function saveCurrent() {
+    if (!root || busy) return;
+    busy = true; message = '';
+    const index = selected;
+    const isCss = tab === 'CSS';
+    const content = isCss ? stylesheet : drafts[index];
+    try {
+      await invoke('save_source', { root, path: isCss ? book.css : book.sections[index].path,
+        expected: isCss ? originalCss : originals[index], content });
+      if (isCss) originalCss = content; else originals[index] = content;
+      message = 'Saved to disk.';
+    } catch (error) { message = String(error); } finally { busy = false; }
+  }
 
   function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
@@ -39,6 +75,8 @@
   <div class="toolbar">
     <button aria-pressed={sidebar} onclick={() => sidebar = !sidebar}>Library</button>
     <button aria-pressed={preview} onclick={() => preview = !preview}>Preview</button>
+    <button disabled={busy} onclick={openBook}>Open book</button>
+    <button disabled={!root || busy} onclick={saveCurrent}>Save file</button>
     <button onclick={downloadDraft}>Download draft</button>
     <button disabled title="Desktop publishing integration is not connected yet">Export PDF</button>
   </div>
@@ -57,22 +95,22 @@
       {/each}
       <div class="section-label">PRESENTATION</div>
       <button class="tree" class:active={tab === 'CSS'} onclick={() => tab = 'CSS'}>◈ Book stylesheet</button>
-      <p class="muted">Prototype library · bundled sample only</p>
+      <p class="muted">{root || "Bundled sample · open a book folder"}</p>
     </aside>
   {/if}
   <main class="editor">
-    <div class="panel-header"><div><small>WORKSPACE</small><h1>{tab === 'CSS' ? 'Book stylesheet' : book.sections[selected].path.split('/').at(-1)}</h1></div><span class="status">{dirty ? 'Unsaved draft' : 'Original fixture'}</span></div>
+    <div class="panel-header"><div><small>WORKSPACE</small><h1>{tab === 'CSS' ? 'Book stylesheet' : book.sections[selected].path.split('/').at(-1)}</h1></div><span class="status">{dirty ? 'Unsaved draft' : 'No unsaved changes'}</span></div>
     <nav class="tabs" aria-label="Editor mode">
       {#each ['Markdown', 'CSS'] as mode}
         <button class:active={tab === mode} onclick={() => tab = mode as 'Markdown' | 'CSS'}>{mode}</button>
       {/each}
     </nav>
     {#if tab === 'Markdown'}
-      <textarea aria-label="Markdown source" spellcheck="false" bind:value={drafts[selected]}></textarea>
+      <textarea aria-label="Markdown source" disabled={busy} spellcheck="false" bind:value={drafts[selected]}></textarea>
     {:else}
       <textarea aria-label="Book CSS" spellcheck="false" bind:value={stylesheet}></textarea>
     {/if}
-    <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · Drafts are in memory; download before closing.</footer>
+    <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
   </main>
   {#if preview}
     <aside class="preview">
