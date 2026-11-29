@@ -29,3 +29,6 @@ Vivliostyle CLI integration, the print export profile, font licensing, artwork q
 
 ## Desktop integration (initial)
 The desktop invokes Node directly, without a shell, using a user-selected trusted Publisher checkout with npm dependencies installed. scripts/render-book.mjs generates a JSON-only configuration from the manifest, uses the same CLI for preview and export, and writes derived files to a temporary workspace. Full-book and selected-section PDF supported. Existing export files are not overwritten. The engine is not bundled in the EXE; Node 22 and installed Vivliostyle/browser dependencies are required. Only trusted book packages should be rendered: network isolation, asset-reference confinement, cancellation and timeout are not implemented. No print compliance claim.
+
+## Portable Windows packaging
+The portable Actions artifact stages Node, production npm dependencies and Playwright Chromium beside the executable under engine/. Startup detects this directory automatically; manual engine selection remains a development fallback. The workflow runs a second rendering smoke test against the staged runtime. This is an internal test artifact, not a cleared public software release. Browser selection, offline behavior and clean-machine operation still require verification; WebView2 remains a Windows prerequisite.

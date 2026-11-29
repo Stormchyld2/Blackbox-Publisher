@@ -6,6 +6,7 @@
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
+  import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null}[]};
   type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
@@ -128,6 +129,11 @@
     } catch (error) { message = String(error); } finally { busy = false; }
   }
 
+  onMount(() => {
+    void invoke<string|null>('bundled_engine').then(result => {
+      if (result && !engineRoot) engineRoot=result;
+    }).catch(() => {});
+  });
   async function chooseEngine() {
     if (busy) return;
     busy = true;

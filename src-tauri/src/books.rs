@@ -234,7 +234,10 @@ pub async fn render_book(root:String, expected:String, engine_root:String, secti
         let engine=Path::new(&engine_root).canonicalize().map_err(|e|e.to_string())?;
         let runner=resolve(&engine,"scripts/render-book.mjs")?;
         let work=tempfile::tempdir().map_err(|e|e.to_string())?;
-        let mut cmd=std::process::Command::new("node");
+        let bundled_node=engine.join("node.exe");
+        let mut cmd=if bundled_node.is_file() {std::process::Command::new(bundled_node)} else {std::process::Command::new("node")};
+        let browsers=engine.join("browsers");
+        if browsers.is_dir() {cmd.env("PLAYWRIGHT_BROWSERS_PATH",&browsers);}
         cmd.arg(runner).arg(&root).arg(work.path()).arg(section.map(|i|i.to_string()).unwrap_or_else(||"all".into())).current_dir(&engine);
         #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
         let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;
@@ -248,6 +251,15 @@ pub async fn render_book(root:String, expected:String, engine_root:String, secti
         }
         Ok(Some(pdf))
     }).await.map_err(|e|e.to_string())?
+}
+#[tauri::command]
+pub fn bundled_engine() -> Result<Option<String>,String> {
+    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+    let root=exe.parent().ok_or("Missing executable parent")?.join("engine");
+    if !root.is_dir() {return Ok(None);}
+    let root=root.canonicalize().map_err(|e|e.to_string())?;
+    for file in ["node.exe","scripts/render-book.mjs","node_modules/@vivliostyle/cli/package.json"] {resolve(&root,file)?;}
+    Ok(Some(root.to_str().ok_or("Invalid engine path")?.into()))
 }
 #[tauri::command]
 pub async fn select_engine() -> Result<Option<String>,String> {

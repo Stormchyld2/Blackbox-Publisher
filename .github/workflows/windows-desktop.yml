@@ -47,3 +47,31 @@ jobs:
           name: BlackBox-Publisher-Windows-x64
           path: src-tauri/target/release/blackbox-publisher.exe
           if-no-files-found: error
+      - name: Assemble portable engine and browser
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portable = Join-Path $pwd 'portable'
+          $engine = Join-Path $portable 'engine'
+          New-Item -ItemType Directory -Force "$engine/scripts" | Out-Null
+          Copy-Item src-tauri/target/release/blackbox-publisher.exe $portable
+          Copy-Item (Get-Command node.exe).Source "$engine/node.exe"
+          Copy-Item scripts/render-book.mjs "$engine/scripts/"
+          Copy-Item package.json,package-lock.json $engine
+          Push-Location $engine
+          npm ci --omit=dev
+          if ($LASTEXITCODE -ne 0) { throw 'Engine dependency installation failed' }
+          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $engine 'browsers'
+          npx --no-install playwright install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Browser installation failed' }
+          Pop-Location
+          Copy-Item docs/THIRD-PARTY-LICENSES.md "$portable/"
+          Copy-Item docs/PORTABLE-WINDOWS.md "$portable/"
+          $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'portable-render-test')
+          & "$engine/node.exe" "$engine/scripts/render-book.mjs" prototype $work.FullName all
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $work.FullName 'publication.pdf'))) { throw 'Portable rendering failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlackBox-Publisher-Portable-Windows-x64
+          path: portable/
+          if-no-files-found: error
