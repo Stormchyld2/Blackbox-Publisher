@@ -34,6 +34,7 @@ jobs:
           $graphics.Dispose()
           $bitmap.Dispose()
           $source.Dispose()
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npx tauri build --no-bundle
       - uses: actions/upload-artifact@v4
         with:

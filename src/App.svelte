@@ -23,17 +23,37 @@
   let pdfUrl = $state('');
   let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== originalCss);
 
+  let creating = $state(false);
+  let newTitle = $state('');
+  let newAuthor = $state('');
+  let newTemplate = $state('blackbox');
+  let pageSize = $state('letter');
+
+  function adopt(result: Loaded) {
+    book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
+    originalCss = result.stylesheet; stylesheet = result.stylesheet;
+    root = result.root; selected = 0; tab = 'Markdown';
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    pdfUrl = '';
+  }
+
+  async function createBook() {
+    if (busy || !newTitle.trim() || (dirty && !confirm('Discard unsaved changes?'))) return;
+    busy = true; message = '';
+    try {
+      const result = await invoke<Loaded | null>('create_book', {title:newTitle, author:newAuthor, template:newTemplate, pageSize});
+      if (!result) return;
+      adopt(result); creating = false; newTitle = ''; newAuthor = ''; message = 'Book created.';
+    } catch (error) { message = String(error); } finally { busy = false; }
+  }
+
   async function openBook() {
     if (busy || (dirty && !confirm('Discard unsaved changes and open another book?'))) return;
     busy = true; message = '';
     try {
       const result = await invoke<Loaded | null>('open_book');
       if (!result) return;
-      book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
-      originalCss = result.stylesheet; stylesheet = result.stylesheet;
-      root = result.root; selected = 0; tab = 'Markdown';
-      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
-      pdfUrl = '';
+      adopt(result);
     } catch (error) { message = String(error); } finally { busy = false; }
   }
 
@@ -75,12 +95,27 @@
   <div class="toolbar">
     <button aria-pressed={sidebar} onclick={() => sidebar = !sidebar}>Library</button>
     <button aria-pressed={preview} onclick={() => preview = !preview}>Preview</button>
+    <button disabled={busy} onclick={() => creating = true}>New book</button>
     <button disabled={busy} onclick={openBook}>Open book</button>
     <button disabled={!root || busy} onclick={saveCurrent}>Save file</button>
     <button onclick={downloadDraft}>Download draft</button>
     <button disabled title="Desktop publishing integration is not connected yet">Export PDF</button>
   </div>
 </header>
+{#if creating}
+  <section class="new-book" aria-label="Create book">
+    <form onsubmit={(event) => { event.preventDefault(); void createBook(); }}>
+      <h2>New book</h2>
+      <label>Book title<input required maxlength="160" bind:value={newTitle} disabled={busy}></label>
+      <label>Author<input bind:value={newAuthor} disabled={busy}></label>
+      <label>Template<select bind:value={newTemplate} disabled={busy}><option value="blackbox">BlackBox Protocol (starter)</option><option value="blank">Blank</option></select></label>
+      <label>Page size<select bind:value={pageSize} disabled={busy}><option value="letter">US Letter</option><option value="a4">A4</option></select></label>
+      <p>Choose a parent folder. A new book folder will be created inside it.</p>
+      <div class="toolbar"><button type="submit" disabled={busy || !newTitle.trim()}>Choose folder &amp; create</button><button type="button" disabled={busy} onclick={() => creating = false}>Cancel</button></div>
+      <p role="status">{message}</p>
+    </form>
+  </section>
+{/if}
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -108,7 +143,7 @@
     {#if tab === 'Markdown'}
       <textarea aria-label="Markdown source" disabled={busy} spellcheck="false" bind:value={drafts[selected]}></textarea>
     {:else}
-      <textarea aria-label="Book CSS" spellcheck="false" bind:value={stylesheet}></textarea>
+      <textarea aria-label="Book CSS" disabled={busy} spellcheck="false" bind:value={stylesheet}></textarea>
     {/if}
     <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
   </main>

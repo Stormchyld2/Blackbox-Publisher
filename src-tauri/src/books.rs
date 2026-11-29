@@ -62,9 +62,59 @@ pub fn save_source(root: String, path: String, expected: String, content: String
     temp.persist(&file).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+#[derive(Deserialize)]
+struct Template { directories: Vec<String>, sections: Vec<Starter> }
+#[derive(Deserialize)]
+struct Starter { path: String, r#type: String, content: String }
+
+fn create_package(parent: &Path, title: &str, author: &str, template: &str, page_size: &str) -> Result<Loaded, String> {
+    let title = title.trim();
+    if title.is_empty() || title.len() > 160 || title.chars().any(char::is_control) || author.chars().any(char::is_control) { return Err("Invalid title or author".into()); }
+    let id = title.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>();
+    let id = id.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    if id.is_empty() || id.len() > 100 { return Err("Title must produce a folder name of 1–100 ASCII characters".into()); }
+    let stylesheet = match template {
+        "blank" => include_str!("../../templates/blank.css"),
+        "blackbox" => include_str!("../../templates/blackbox.css"),
+        _ => return Err("Unknown template".into()),
+    };
+    let size = match page_size { "letter" => "letter", "a4" => "A4", _ => return Err("Unknown page size".into()) };
+    let spec: Template = serde_json::from_str(include_str!("../../templates/structure.json")).map_err(|e| e.to_string())?;
+    let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+    let root = parent.join(&id);
+    fs::create_dir(&root).map_err(|e| format!("Cannot create new book folder (existing folders are never overwritten): {e}"))?;
+    let result = (|| -> Result<Loaded, String> {
+        for dir in &spec.directories { fs::create_dir_all(root.join(dir)).map_err(|e| e.to_string())?; }
+        for section in &spec.sections {
+            let content = section.content.replace("{{title}}", title).replace("{{author}}", author);
+            fs::OpenOptions::new().write(true).create_new(true).open(root.join(&section.path)).and_then(|mut f| f.write_all(content.as_bytes())).map_err(|e| e.to_string())?;
+        }
+        let manifest = serde_json::json!({"schemaVersion":1,"id":id,"title":title,"author":author,"theme":template,"pageSize":page_size,"css":"book.css","sections":spec.sections.iter().map(|s| serde_json::json!({"path":s.path,"type":s.r#type})).collect::<Vec<_>>()});
+        fs::OpenOptions::new().write(true).create_new(true).open(root.join("book.json")).and_then(|mut f| f.write_all(serde_json::to_string_pretty(&manifest).unwrap().as_bytes())).map_err(|e| e.to_string())?;
+        fs::OpenOptions::new().write(true).create_new(true).open(root.join("book.css")).and_then(|mut f| f.write_all(stylesheet.replace("{{pageSize}}",size).as_bytes())).map_err(|e| e.to_string())?;
+        load(&root)
+    })();
+    result.map_err(|e| format!("Creation incomplete at {}: {e}. Existing files were not overwritten; inspect the new folder before retrying.",root.display()))
+}
+#[tauri::command]
+pub async fn create_book(title: String, author: String, template: String, page_size: String) -> Result<Option<Loaded>, String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Choose parent folder for new book").pick_folder().await;
+    selected.map(|folder| create_package(folder.path(), &title, &author, &template, &page_size)).transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn creates_package_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = create_package(dir.path(), "Player Handbook", "Author", "blank", "a4").unwrap();
+        assert_eq!(loaded.book.id, "player-handbook");
+        assert!(dir.path().join("player-handbook/artwork/frames").is_dir());
+        assert!(loaded.stylesheet.contains("A4"));
+        assert!(create_package(dir.path(), "Player Handbook", "Other", "blank", "letter").is_err());
+        assert!(fs::read_to_string(dir.path().join("player-handbook/book.json")).unwrap().contains("Author"));
+    }
     #[test] fn rejects_traversal() {
         let dir = tempfile::tempdir().unwrap();
         assert!(resolve(dir.path(), "../outside.md").is_err());

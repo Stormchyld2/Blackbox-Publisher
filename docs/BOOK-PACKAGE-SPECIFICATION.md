@@ -45,3 +45,6 @@ Implementation rules:
 - Book CSS overrides shared CSS; optional snippets are reviewable edits.
 - Report invalid/missing paths instead of using fake runtime data.
 - Refresh folder discovery to pick up additional book packages, with no new application code required.
+
+## New Book creation
+The New Book command creates a new slug-named child directory in a selected parent; existing directories are rejected. Starter templates are stored under `templates/` and embedded at build time. Both templates share the structure.json directory and section definitions. Author, theme and pageSize are optional manifest metadata. Artwork subdirectories: covers, backgrounds, illustrations, frames, logos. Export subdirectories: digital and print. BlackBox starter CSS is provisional, not final approved page artwork. External template installation is not yet implemented.
